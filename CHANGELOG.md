@@ -2,6 +2,19 @@
 
 All notable changes to `socialpower`.
 
+## 3.2.0
+
+### Added
+
+- Phones: on touch devices whose browser has its own share menu, the Share button now comes first in the row (setting "Put the device share menu first on phones", on by default). The Web Share API button itself was already part of the module.
+- Share report (off by default): counts presses of the share buttons per day, network, page type and product, and shows today / 7 days / 30 days, a 14-day chart, the networks, the page types and the ten most shared products on the configuration page. Nothing about the visitor is stored. For the device share menu a press is counted only when the device reports the share as completed.
+- Thank-you voucher for sharers (off by default): a signed-in customer gets one voucher per account when pressing a share button. Per cent and validity are settings; the voucher is tied to the customer, valid for one order, cannot be combined with other vouchers and does not apply to products that are already discounted. The offer under the buttons asks the customer to say in the post that a discount was received for sharing.
+
+### Notes
+
+- Two tables are added (`socialpower_share`, `socialpower_reward`); both are removed on uninstall. Vouchers already given stay valid.
+- A share cannot be verified, so the voucher is given for pressing a share button. Keep the per cent small.
+
 ## 3.1.2
 
 ### Added

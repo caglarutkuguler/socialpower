@@ -6,7 +6,7 @@ Telegram, Reddit and email with a single click — turning every shopper into a
 free word-of-mouth promoter.
 
 - **Module technical name:** `socialpower`
-- **Version:** 3.1.2
+- **Version:** 3.2.0
 - **Author:** MEG Venture
 
 ---
@@ -103,6 +103,24 @@ URL / title everywhere else.
 This module does **not** load any external script or set any cookie. Sharing only
 happens when a visitor clicks a button, which opens the chosen network in a new
 window. Nothing is sent anywhere until the visitor acts.
+
+Two optional features, both **off by default**, send one small request to your own shop
+(never to a third party) when a share button is pressed:
+
+- **Share report** - counts the press per day, network, page type and product. No address,
+  no cookie and no customer is stored. A press of a button is counted; whether something was
+  really posted cannot be known. For the device share menu the press is counted only when
+  the device reports the share as completed.
+- **Thank-you voucher** - a signed-in customer gets one voucher per account when pressing a
+  share button; the module stores the customer id with the voucher code so that there is
+  only one. The voucher is tied to the customer, valid for one order, cannot be combined
+  with other vouchers and does not apply to products that are already discounted. A share
+  cannot be verified, so keep the per cent small. The offer under the buttons asks the
+  customer to say in the post that a discount was received for sharing - in many countries
+  advertising rules require that of rewarded posts.
+
+On phones whose browser has its own share menu, the Share button comes first in the row
+(setting "Put the device share menu first on phones").
 
 ---
 

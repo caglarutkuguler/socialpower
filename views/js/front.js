@@ -121,29 +121,97 @@
         };
     }
 
+    // Tell the shop that a share button was pressed. Sends the network, the page type and the
+    // product id - nothing about the visitor. When the shop offers a thank-you voucher to its
+    // signed-in customers, the answer carries it and it is shown under the buttons.
+    function report(wrapper, network) {
+        var url = wrapper.getAttribute('data-track');
+        var reward = wrapper.getAttribute('data-reward') || '';
+        var body;
+        var request;
+
+        if (!url) {
+            return;
+        }
+        try {
+            body = new FormData();
+            body.append('k', wrapper.getAttribute('data-key') || '');
+            body.append('n', network);
+            body.append('p', wrapper.getAttribute('data-page') || 'other');
+            body.append('i', wrapper.getAttribute('data-product') || '0');
+            if (reward) {
+                body.append('r', reward);
+                request = new XMLHttpRequest();
+                request.open('POST', url, true);
+                request.onload = function () {
+                    var answer;
+                    if (request.status !== 200) {
+                        return;
+                    }
+                    try {
+                        answer = JSON.parse(request.responseText);
+                    } catch (e) {
+                        return;
+                    }
+                    if (answer && answer.text) {
+                        showReward(String(answer.text));
+                    }
+                };
+                request.send(body);
+            } else if (navigator.sendBeacon) {
+                navigator.sendBeacon(url, body);
+            } else {
+                request = new XMLHttpRequest();
+                request.open('POST', url, true);
+                request.send(body);
+            }
+        } catch (e) {
+            // Reporting never stops a share.
+        }
+    }
+
+    // One voucher per account: once it is shown, no share row on the page asks for another.
+    function showReward(text) {
+        Array.prototype.forEach.call(document.querySelectorAll('.sp-share'), function (wrapper) {
+            var note = wrapper.querySelector('.sp-reward');
+            wrapper.removeAttribute('data-reward');
+            if (note) {
+                note.textContent = text;
+                note.classList.add('sp-reward--given');
+            }
+        });
+    }
+
     function handleClick(wrapper, btn) {
         var network = btn.getAttribute('data-network');
         var data = readData(wrapper);
 
         if (network === 'copy') {
             copyLink(data.url, btn, data.copied);
+            report(wrapper, network);
             return;
         }
 
         if (network === 'native') {
             if (navigator.share) {
-                navigator.share({ title: data.title, url: data.url }).catch(function () { /* dismissed */ });
+                // The device says whether the share sheet was completed; a dismissed sheet is not reported.
+                navigator.share({ title: data.title, url: data.url }).then(
+                    function () { report(wrapper, network); },
+                    function () { /* dismissed */ }
+                );
             }
             return;
         }
 
         if (network === 'email') {
+            report(wrapper, network);
             window.location.href = buildUrl('email', data);
             return;
         }
 
         if (POPUP_NETWORKS.indexOf(network) !== -1) {
             openPopup(buildUrl(network, data));
+            report(wrapper, network);
         }
     }
 
@@ -155,6 +223,11 @@
 
         if (navigator.share) {
             document.documentElement.classList.add('sp-native-ready');
+            // On a phone the device's own share menu reaches every app, so it goes first.
+            if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+                && document.querySelector('.sp-share[data-native-first]')) {
+                document.documentElement.classList.add('sp-native-first');
+            }
         }
 
         Array.prototype.forEach.call(wrappers, function (wrapper) {

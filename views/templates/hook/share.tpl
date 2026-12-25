@@ -10,13 +10,19 @@
      data-title="{$sp.title|escape:'html':'UTF-8'}"
      data-image="{$sp.image|escape:'html':'UTF-8'}"
      data-via="{$sp.via|escape:'html':'UTF-8'}"
-     data-copied="{$sp.copied_label|escape:'html':'UTF-8'}">
+     data-copied="{$sp.copied_label|escape:'html':'UTF-8'}"{if $sp.native_first}
+     data-native-first="1"{/if}{if $sp.track_url}
+     data-track="{$sp.track_url|escape:'html':'UTF-8'}"
+     data-key="{$sp.track_key|escape:'html':'UTF-8'}"
+     data-page="{$sp.page|escape:'html':'UTF-8'}"
+     data-product="{$sp.id_product|intval}"{/if}{if $sp.reward_key && $sp.mode != 'floating'}
+     data-reward="{$sp.reward_key|escape:'html':'UTF-8'}"{/if}>
   {if $sp.show_heading && $sp.mode != 'floating'}
     <span class="sp-heading">{$sp.heading|escape:'html':'UTF-8'}</span>
   {/if}
   <ul class="sp-list">
     {foreach from=$sp.networks item=net}
-      <li class="sp-item">
+      <li class="sp-item sp-item--{$net.key|escape:'html':'UTF-8'}">
         <button type="button"
                 class="sp-btn sp-btn--{$net.key|escape:'html':'UTF-8'}"
                 data-network="{$net.key|escape:'html':'UTF-8'}"
@@ -29,4 +35,7 @@
       </li>
     {/foreach}
   </ul>
+  {if $sp.reward_key && $sp.mode != 'floating'}
+    <p class="sp-reward" aria-live="polite">{$sp.reward_offer|escape:'html':'UTF-8'}</p>
+  {/if}
 </div>

@@ -59,13 +59,18 @@ class Socialpower extends Module implements WidgetInterface
         'SP_SHOW_LABEL'    => 0,
         'SP_SHOW_HEADING'  => 1,
         'SP_X_VIA'         => '',
+        'SP_NATIVE_FIRST'  => 1,
+        'SP_STATS'         => 0,
+        'SP_COUPON'        => 0,
+        'SP_COUPON_PERCENT' => 5,
+        'SP_COUPON_DAYS'   => 14,
     ];
 
     public function __construct()
     {
         $this->name = 'socialpower';
         $this->tab = 'front_office_features';
-        $this->version = '3.1.2';
+        $this->version = '3.2.0';
         $this->author = 'MEG Venture';
         $this->module_key = 'a428eb0bed4543e61e8c8ddfc45122e7';
         $this->need_instance = 0;
@@ -73,6 +78,9 @@ class Socialpower extends Module implements WidgetInterface
         $this->ps_versions_compliancy = ['min' => '1.7.0.0', 'max' => _PS_VERSION_];
 
         parent::__construct();
+
+        require_once dirname(__FILE__) . '/classes/SocialpowerStats.php';
+        require_once dirname(__FILE__) . '/classes/SocialpowerReward.php';
 
         $this->displayName = $this->l('Social Share Buttons - Grow Traffic with One-Click Sharing');
         $this->description = $this->l('Let shoppers share your products and pages on Facebook, X, WhatsApp, Pinterest, LinkedIn and more with one click. Lightweight share links load no third-party tracking scripts, so your store stays fast and GDPR-friendly. Add a share row to product pages or a floating bar to every page.');
@@ -96,7 +104,7 @@ class Socialpower extends Module implements WidgetInterface
             Configuration::updateValue($key, $value);
         }
 
-        return SocialpowerReviewNudge::onInstall();
+        return SocialpowerStats::createTable() && SocialpowerReward::createTable() && SocialpowerReviewNudge::onInstall();
     }
 
     public function uninstall()
@@ -107,6 +115,9 @@ class Socialpower extends Module implements WidgetInterface
         foreach (array_keys(self::SETTINGS) as $key) {
             Configuration::deleteByName($key);
         }
+        // Vouchers already given stay valid: they are ordinary cart rules of the shop.
+        SocialpowerStats::dropTable();
+        SocialpowerReward::dropTable();
 
         return parent::uninstall();
     }
@@ -244,8 +255,44 @@ class Socialpower extends Module implements WidgetInterface
                 'float_pos' => Configuration::get('SP_FLOAT_POS') ?: 'left',
                 'heading' => $this->l('Share'),
                 'copied_label' => $this->l('Copied!'),
-            ],
+                'native_first' => (bool) Configuration::get('SP_NATIVE_FIRST'),
+            ] + $this->getTrackingVariables(),
         ];
+    }
+
+    /**
+     * What the share row needs to report a press of a button: the address to
+     * report to and the key of the shop, only while the report or the voucher
+     * is switched on; and the offer of the voucher, only for a signed-in
+     * customer who has not had one.
+     */
+    protected function getTrackingVariables()
+    {
+        $stats = (bool) Configuration::get('SP_STATS');
+        $coupon = SocialpowerReward::isEnabled();
+        $out = ['track_url' => '', 'track_key' => '', 'page' => '', 'id_product' => 0, 'reward_key' => '', 'reward_offer' => ''];
+        if (!$stats && !$coupon) {
+            return $out;
+        }
+        $idShop = (int) $this->context->shop->id;
+        $controller = $this->context->controller;
+        $out['page'] = SocialpowerStats::pageType($controller && isset($controller->php_self) ? $controller->php_self : '');
+        $out['id_product'] = $out['page'] === 'product' ? (int) Tools::getValue('id_product') : 0;
+        $customer = $this->context->customer;
+        $idCustomer = $customer && $customer->isLogged() ? (int) $customer->id : 0;
+        if ($coupon && SocialpowerReward::canOffer($idCustomer)) {
+            $out['reward_key'] = SocialpowerReward::token(_COOKIE_KEY_, $idShop, $idCustomer);
+            $out['reward_offer'] = sprintf(
+                $this->l('Share this page and get a voucher for %d%% off one order, once per account. Please say in your post that you received a discount for sharing.'),
+                SocialpowerReward::percent()
+            );
+        }
+        if ($stats || $out['reward_key'] !== '') {
+            $out['track_url'] = $this->context->link->getModuleLink($this->name, 'share', [], true);
+            $out['track_key'] = SocialpowerStats::token(_COOKIE_KEY_, $idShop);
+        }
+
+        return $out;
     }
 
     /**
@@ -427,7 +474,7 @@ class Socialpower extends Module implements WidgetInterface
             $output .= $this->postProcess();
         }
 
-        return $nudge . $output . $this->renderIntro() . $this->renderForm()
+        return $nudge . $output . $this->renderIntro() . $this->renderForm() . $this->renderReport()
             . $this->renderMvuNotice() . MegVentureAdsWidgetV2::render('https://megventure.com/index.php?fc=module&module=virtualproductcombination&controller=adswidget');
     }
 
@@ -454,7 +501,7 @@ class Socialpower extends Module implements WidgetInterface
             Configuration::updateValue('SP_NETWORKS', implode(',', $selected));
         }
 
-        foreach (['SP_SHOW_PRODUCT', 'SP_SHOW_FLOATING', 'SP_SHOW_LABEL', 'SP_SHOW_HEADING'] as $switch) {
+        foreach (['SP_SHOW_PRODUCT', 'SP_SHOW_FLOATING', 'SP_SHOW_LABEL', 'SP_SHOW_HEADING', 'SP_NATIVE_FIRST', 'SP_STATS', 'SP_COUPON'] as $switch) {
             $this->saveIfPosted($switch, function ($value) {
                 return (int) (bool) $value;
             });
@@ -486,6 +533,21 @@ class Socialpower extends Module implements WidgetInterface
 
             return Tools::substr(preg_replace('/[^A-Za-z0-9_]/', '', $via), 0, 15);
         });
+
+        $this->saveIfPosted('SP_COUPON_PERCENT', function ($value) {
+            return SocialpowerReward::clamp($value, 1, 50, 5);
+        });
+        $this->saveIfPosted('SP_COUPON_DAYS', function ($value) {
+            return SocialpowerReward::clamp($value, 1, 365, 14);
+        });
+        // The tables come with 3.2.0; making them here as well covers a shop whose files were
+        // replaced without the upgrade having run.
+        if (Configuration::get('SP_STATS')) {
+            SocialpowerStats::createTable();
+        }
+        if (Configuration::get('SP_COUPON')) {
+            SocialpowerReward::createTable();
+        }
 
         return $this->displayConfirmation($this->l('Settings saved.'));
     }
@@ -534,6 +596,55 @@ class Socialpower extends Module implements WidgetInterface
         ]);
 
         return $this->display(__FILE__, 'views/templates/admin/configure.tpl');
+    }
+
+    /**
+     * Share report of the last 30 days; a short note while counting is off.
+     */
+    protected function renderReport()
+    {
+        $on = (bool) Configuration::get('SP_STATS');
+        $report = ['today' => 0, 'd7' => 0, 'd30' => 0, 'networks' => [], 'pages' => [], 'products' => [], 'days' => [], 'max' => 0];
+        $networks = [];
+        $pages = [];
+        $products = [];
+        if ($on) {
+            SocialpowerStats::createTable();
+            $today = date('Y-m-d');
+            SocialpowerStats::prune($today);
+            $idShop = Shop::isFeatureActive() && Shop::getContext() === Shop::CONTEXT_SHOP ? (int) $this->context->shop->id : 0;
+            $report = SocialpowerStats::summarize(SocialpowerStats::rows($idShop, $today), $today);
+            $defs = $this->getNetworkDefinitions();
+            foreach ($report['networks'] as $key => $count) {
+                $networks[] = ['label' => $key === 'native' ? $this->l('Device share menu') : (isset($defs[$key]['label']) ? $defs[$key]['label'] : $key), 'count' => $count];
+            }
+            $pageLabels = [
+                'product' => $this->l('Product pages'),
+                'category' => $this->l('Category pages'),
+                'cms' => $this->l('Content pages'),
+                'index' => $this->l('Home page'),
+                'other' => $this->l('Other pages'),
+            ];
+            foreach ($report['pages'] as $key => $count) {
+                $pages[] = ['label' => isset($pageLabels[$key]) ? $pageLabels[$key] : $key, 'count' => $count];
+            }
+            foreach ($report['products'] as $idProduct => $count) {
+                $name = Product::getProductName((int) $idProduct, null, (int) $this->context->language->id);
+                $products[] = ['label' => $name ? $name : '#' . (int) $idProduct, 'count' => $count];
+            }
+        }
+        $coupon = SocialpowerReward::isEnabled();
+        $this->context->smarty->assign([
+            'sp_report_on' => $on,
+            'sp_report' => $report,
+            'sp_report_networks' => $networks,
+            'sp_report_pages' => $pages,
+            'sp_report_products' => $products,
+            'sp_coupon_on' => $coupon,
+            'sp_coupon_given' => $coupon ? SocialpowerReward::count(0) : 0,
+        ]);
+
+        return $this->display(__FILE__, 'views/templates/admin/report.tpl');
     }
 
     protected function renderForm()
@@ -650,6 +761,38 @@ class Socialpower extends Module implements WidgetInterface
             ],
         ];
 
+        $extraForm = [
+            'form' => [
+                'legend' => [
+                    'title' => $this->l('Mobile, share report and voucher'),
+                    'icon' => 'icon-bar-chart',
+                ],
+                'input' => [
+                    $this->switchInput('SP_NATIVE_FIRST', $this->l('Put the device share menu first on phones'), $this->l('On touch devices whose browser has its own share menu, the Share button moves to the front of the row, so every app on the phone is one tap away. Needs the "Device share menu" button to be switched on above.')),
+                    $this->switchInput('SP_STATS', $this->l('Count share button presses'), $this->l('Feeds the share report below: per day, network, page type and product. Nothing about the visitor is stored - no address, no cookie, no customer. A press of a button is counted; whether something was really posted cannot be known.')),
+                    $this->switchInput('SP_COUPON', $this->l('Thank sharers with a voucher'), $this->l('Signed-in customers get one voucher per account when they press a share button. A share cannot be verified, so keep the per cent small. The voucher is for one order, cannot be combined with other vouchers and does not apply to products that are already discounted. The offer under the buttons asks the customer to say in the post that a discount was received for sharing; in many countries that is required.')),
+                    [
+                        'type' => 'text',
+                        'label' => $this->l('Voucher discount (%)'),
+                        'name' => 'SP_COUPON_PERCENT',
+                        'class' => 'fixed-width-sm',
+                        'desc' => $this->l('1 to 50.'),
+                    ],
+                    [
+                        'type' => 'text',
+                        'label' => $this->l('Voucher valid for (days)'),
+                        'name' => 'SP_COUPON_DAYS',
+                        'class' => 'fixed-width-sm',
+                        'desc' => $this->l('1 to 365.'),
+                    ],
+                ],
+                'submit' => [
+                    'title' => $this->l('Save'),
+                    'name' => 'submitSocialpower',
+                ],
+            ],
+        ];
+
         $helper = new HelperForm();
         $helper->module = $this;
         $helper->name_controller = $this->name;
@@ -659,7 +802,7 @@ class Socialpower extends Module implements WidgetInterface
         $helper->default_form_language = (int) $this->context->language->id;
         $helper->fields_value = $this->getFormValues();
 
-        return $helper->generateForm([$networksForm, $displayForm]);
+        return $helper->generateForm([$networksForm, $displayForm, $extraForm]);
     }
 
     /**
@@ -725,6 +868,11 @@ class Socialpower extends Module implements WidgetInterface
             'SP_SHOW_LABEL' => (int) Configuration::get('SP_SHOW_LABEL'),
             'SP_SHOW_HEADING' => (int) Configuration::get('SP_SHOW_HEADING'),
             'SP_X_VIA' => Configuration::get('SP_X_VIA'),
+            'SP_NATIVE_FIRST' => (int) Configuration::get('SP_NATIVE_FIRST'),
+            'SP_STATS' => (int) Configuration::get('SP_STATS'),
+            'SP_COUPON' => (int) Configuration::get('SP_COUPON'),
+            'SP_COUPON_PERCENT' => SocialpowerReward::percent(),
+            'SP_COUPON_DAYS' => SocialpowerReward::days(),
         ];
 
         // One value per network switch, matching the SP_NET_<key> input names.

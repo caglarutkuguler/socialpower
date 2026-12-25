@@ -227,3 +227,10 @@
     .sp-style-minimal .sp-btn { color: var(--sp-brand, #cbd3dd); }
     .sp-color-mono .sp-btn { --sp-neutral: #cbd3dd; }
 }
+
+/* 3.2.0: the device share menu goes first on phones */
+.sp-native-first .sp-share[data-native-first] .sp-item--native { order: -1; }
+
+/* 3.2.0: offer and voucher of the thank-you voucher */
+.sp-reward { margin: 8px 0 0; font-size: 0.875em; line-height: 1.4; opacity: 0.85; }
+.sp-reward--given { opacity: 1; font-weight: 600; }
